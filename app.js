@@ -14,6 +14,22 @@ const state = {
   result: JSON.parse(sessionStorage.getItem(RESULT_KEY) || "null"),
 };
 
+// ===== RESOURCES (Document Links & YouTube Lectures) =====
+const resources = [
+  // เอกสารประกอบ
+  { type: "doc", icon: "📄", label: "RITTA General Concrete Specification", note: "ตารางข้อกำหนดคอนกรีตทั่วไป สำหรับงานโครงสร้าง", url: "" },
+  { type: "doc", icon: "📄", label: "RITTA Detailing Standard", note: "มาตรฐานรายละเอียดเหล็กเสริม ระยะฝัง งอขอ ทาบ", url: "" },
+  { type: "doc", icon: "📄", label: "Danish Formula Pile Driving Criteria", note: "สูตรคำนวณเกณฑ์การตอกเสาเข็ม", url: "" },
+  { type: "doc", icon: "📄", label: "Scaffolding Safety Standard", note: "มาตรฐานความปลอดภัยนั่งร้านค้ำยัน", url: "" },
+  { type: "doc", icon: "📄", label: "ACI 318 Construction Joints", note: "ข้อกำหนดแนวหยุดเทคอนกรีต", url: "" },
+  // YouTube Lectures
+  { type: "youtube", icon: "🎬", label: "การคำนวณเยื้องศูนย์ฐานราก", note: "วิดีโออธิบายวิธีคำนวณค่าการเยื้องศูนย์ของฐานราก", url: "" },
+  { type: "youtube", icon: "🎬", label: "ข้อกำหนดคอนกรีต在现场", note: "วิดีโอแนะนำ General Concrete Specification", url: "" },
+  { type: "youtube", icon: "🎬", label: "เหล็กเสริม DB12 ระยะฝังและงอขอ", note: "วิดีโอคำนวณความยาวเหล็กเสริม", url: "" },
+  { type: "youtube", icon: "🎬", label: "การตอกเสาเข็มและ Blow Count", note: "วิดีโอเกณฑ์ควบคุมการตอกเสาเข็ม", url: "" },
+  { type: "youtube", icon: "🎬", label: "นั่งร้านค้ำยัน จุดบกพร่องวิกฤต", note: "วิดีโอตรวจสอบความปลอดภัยนั่งร้าน", url: "" },
+];
+
 const questions = [
   {
     id: "q1", number: "1", title: "คำนวณค่าการเยื้องศูนย์ของฐานราก F5 ในแกน X และ Y พร้อมพิจารณาการผ่านเกณฑ์และการขยายฐานราก",
@@ -264,7 +280,8 @@ function renderHome() {
 
         <div class="hero-actions" style="margin-top: 1rem;">
           <button class="button button-primary" id="start-button">${resume ? "ทำข้อสอบต่อ" : "เริ่มทำข้อสอบ"}</button>
-          <button class="button button-dark" data-go="leaderboard">ดู Score Board</button>
+          <button class="button button-dark" data-go="resources">📚 ดูเอกสารประกอบ</button>
+          <button class="button button-dark" data-go="leaderboard">🏆 ดู Score Board</button>
         </div>
       </div>
       <aside class="hero-card">
@@ -531,12 +548,53 @@ function renderLeaderboard() {
     </div>`;
 }
 
+// ===== RESOURCES PAGE =====
+function renderResources() {
+  const docLinks = resources.filter(r => r.type === "doc");
+  const ytLinks = resources.filter(r => r.type === "youtube");
+
+  const docCards = docLinks.map((r) => `
+    <article class="resource-card">
+      <span class="feature-index">${r.icon} เอกสาร</span>
+      <h3>${escapeHtml(r.label)}</h3>
+      <p>${escapeHtml(r.note)}</p>
+      ${r.url ? `<a class="button button-small" href="${escapeHtml(r.url)}" target="_blank" rel="noopener noreferrer">เปิดเอกสาร ↗</a>` : '<button class="button button-small" disabled>รอใส่ลิงก์</button>'}
+    </article>`).join("");
+
+  const ytCards = ytLinks.map((r) => `
+    <article class="resource-card">
+      <span class="feature-index">${r.icon} วิดีโอ</span>
+      <h3>${escapeHtml(r.label)}</h3>
+      <p>${escapeHtml(r.note)}</p>
+      ${r.url ? `<a class="button button-small" href="${escapeHtml(r.url)}" target=""_blank" rel="noopener noreferrer">ดูวิดีโอ ↗</a>` : '<button class="button button-small" disabled>รอใส่ลิงก์</button>'}
+    </article>`).join("");
+
+  app.innerHTML = `
+    <section class="page-head"><div class="container">
+      <p class="eyebrow">STUDY MATERIALS</p>
+      <h1>เอกสารประกอบการสอบ</h1>
+      <p>ทบทวนเนื้อหาก่อนเริ่มทำข้อสอบ เอกสารและวิดีโอเหล่านี้จะช่วยให้ทำข้อสอบได้ดีขึ้น</p>
+    </div></section>
+    <section class="section"><div class="container">
+      <div class="section-title"><h2>📄 เอกสารประกอบ</h2><p>ตารางข้อกำหนดและมาตรฐานที่ใช้อ้างอิงในข้อสอบ</p></div>
+      <div class="feature-grid">${docCards}</div>
+    </div></section>
+    <section class="section"><div class="container">
+      <div class="section-title"><h2>🎬 วิดีโอ Lecture</h2><p>วิดีโออธิบายเนื้อหาแต่ละหัวข้ออย่างละเอียด</p></div>
+      <div class="feature-grid">${ytCards}</div>
+    </div></section>
+    <section class="section"><div class="container" style="text-align:center;">
+      <button class="button button-primary" onclick="location.hash='home'; location.reload();">กลับหน้าแรก</button>
+    </div></section>`;
+}
+
 // ===== RENDER =====
 function render() {
   updateHeader();
   if (state.route === "exam") renderExam();
   else if (state.route === "results") renderResults();
   else if (state.route === "leaderboard") renderLeaderboard();
+  else if (state.route === "resources") renderResources();
   else renderHome();
   app.focus({ preventScroll: true });
 }
