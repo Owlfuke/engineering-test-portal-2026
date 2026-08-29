@@ -1,18 +1,17 @@
-const config = window.APP_CONFIG || {};
 const app = document.querySelector("#app");
-const authDialog = document.querySelector("#auth-dialog");
-const authForm = document.querySelector("#auth-form");
-const authButton = document.querySelector("#auth-button");
-const userChip = document.querySelector("#user-chip");
 const toast = document.querySelector("#toast");
+
+const SCORES_KEY = "rc-exam-scores";
+const ATTEMPT_KEY = "rc-attempt";
+const DRAFT_KEY = "rc-draft";
+const RESULT_KEY = "rc-result";
 
 const state = {
   route: "home",
-  authMode: "login",
-  session: JSON.parse(localStorage.getItem("rc-session") || "null"),
-  attempt: JSON.parse(sessionStorage.getItem("rc-attempt") || "null"),
+  name: localStorage.getItem("rc-user-name") || "",
+  attempt: JSON.parse(sessionStorage.getItem(ATTEMPT_KEY) || "null"),
   timerHandle: null,
-  result: JSON.parse(sessionStorage.getItem("rc-result") || "null"),
+  result: JSON.parse(sessionStorage.getItem(RESULT_KEY) || "null"),
 };
 
 const questions = [
@@ -130,38 +129,75 @@ const questions = [
   },
 ];
 
-const api = {
-  headers(withAuth = true) {
-    const headers = { apikey: config.supabaseKey, "Content-Type": "application/json" };
-    if (withAuth && state.session?.access_token) headers.Authorization = `Bearer ${state.session.access_token}`;
-    return headers;
+// Answer key for grading
+const answerKey = {
+  q1: (ans) => {
+    const x = parseFloat(ans.q1_x);
+    const y = parseFloat(ans.q1_y);
+    let pts = 0;
+    if (Math.abs(x - (-0.34)) < 0.1) pts += 0.5;
+    if (Math.abs(y - (-2.10)) < 0.1) pts += 0.5;
+    if (ans.q1_pass === "pass") pts += 1;
+    if (ans.q1_expand === "no") pts += 1;
+    return { pts, max: 3, explanation: `คำนวณ X = -0.34 ซม., Y = -2.10 ซม. ค่าเยื้องศูนย์ไม่เกิน 7.5 ซม. จึงผ่านเกณฑ์และไม่ต้องขยายฐานราก`, reference: "RITTA Foundation Specification" };
   },
-  async request(path, options = {}) {
-    if (!config.supabaseUrl) throw new Error("ยังไม่ได้ตั้งค่า Supabase");
-    const { auth = true, retrying = false, ...fetchOptions } = options;
-    const response = await fetch(`${config.supabaseUrl}${path}`, { ...fetchOptions, headers: { ...this.headers(auth), ...(fetchOptions.headers || {}) } });
-    if (response.status === 401 && auth && !retrying && state.session?.refresh_token) {
-      await this.refreshSession();
-      return this.request(path, { ...options, retrying: true });
-    }
-    const data = response.status === 204 ? null : await response.json().catch(() => null);
-    if (!response.ok) throw new Error(data?.msg || data?.message || data?.error_description || "ระบบไม่สามารถทำรายการได้");
-    return data;
+  q2: (ans) => {
+    let pts = 0;
+    if (parseFloat(ans.q2_1_wc) === 0.45) pts += 0.5;
+    if (parseInt(ans.q2_1_water) === 170) pts += 0.5;
+    if (parseFloat(ans.q2_1_slump) === 7.5) pts += 0.5;
+    if (parseFloat(ans.q2_2_wc) === 0.40) pts += 0.5;
+    if (parseInt(ans.q2_2_water) === 180) pts += 0.5;
+    if (parseFloat(ans.q2_2_slump) === 10) pts += 0.5;
+    return { pts, max: 3, explanation: "คาน 280ksc: W/C ≤ 0.45, น้ำ ≤ 170L, Slump 7.5 ซม. | PTS 320ksc: W/C ≤ 0.40, น้ำ ≤ 180L, Slump 10 ซม.", reference: "RITTA General Concrete Specification" };
   },
-  async refreshSession() {
-    const response = await fetch(`${config.supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
-      method: "POST", headers: this.headers(false), body: JSON.stringify({ refresh_token: state.session.refresh_token }),
-    });
-    const data = await response.json().catch(() => null);
-    if (!response.ok) { logout(); throw new Error("เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง"); }
-    state.session = data;
-    localStorage.setItem("rc-session", JSON.stringify(data));
+  q3: (ans) => {
+    const correct = [2, 2, 2, 14, 14];
+    let pts = 0;
+    [ans.q3_1, ans.q3_2, ans.q3_3, ans.q3_4, ans.q3_5].forEach((v, i) => { if (parseInt(v) === correct[i]) pts += 0.6; });
+    return { pts, max: 3, explanation: "แบบข้างถอดหลัง 2 วัน แบบรองรับน้ำหนัก (ท้องคาน/ท้องพื้น) รอ 14 วัน", reference: "RITTA Formwork Removal Standard" };
   },
-  signIn(email, password) { return this.request("/auth/v1/token?grant_type=password", { method: "POST", body: JSON.stringify({ email, password }), auth: false }); },
-  signUp(payload) { return this.request("/auth/v1/signup", { method: "POST", body: JSON.stringify(payload), auth: false }); },
-  rpc(name, body = {}) { return this.request(`/rest/v1/rpc/${name}`, { method: "POST", body: JSON.stringify(body) }); },
+  q4: (ans) => {
+    let pts = 0;
+    if (parseInt(ans.q4_1) === 25) pts += 0.75;
+    if (parseInt(ans.q4_2) === 20) pts += 0.75;
+    if ([270, 297].includes(parseInt(ans.q4_3))) pts += 0.75;
+    if ([60, 300].includes(parseInt(ans.q4_4))) pts += 0.75;
+    return { pts, max: 3, explanation: "L1 ฝังตรง 25 ซม., งอขอ 20 ซม., L2 = 270 ซม., L3 = 60 ซม.", reference: "RITTA Detailing Standard DB12" };
+  },
+  q5: (ans) => {
+    let pts = 0;
+    if (parseInt(ans.q5_1) >= 50) pts += 1;
+    const l10 = parseFloat(ans.q5_2);
+    if (Math.abs(l10 - 6.41) < 0.5 || Math.abs(l10 - 6.04) < 0.5) pts += 1;
+    if ((ans.q5_3 || "").length >= 20) pts += 1;
+    return { pts, max: 3, explanation: "Blow Count > 50 Blows/ft, Last 10 Blows ≤ 6.41 ซม., หากไม่ผ่านต้องต่อเข็ม (Splice) และตอกใหม่", reference: "Danish Formula Pile Driving Criteria" };
+  },
+  q6: (ans) => {
+    const v = ans.q6 || "";
+    return { pts: v === "d" ? 3 : 0, max: 3, explanation: "ถูกทุกข้อ — ข้อผิดพลาดในการจัด Profile ส่งผลต่อ High/Low Point, Spacing และความปลอดภัย", reference: "Post-Tensioning Institute (PTI)" };
+  },
+  q7_1: (ans) => {
+    return { pts: (ans.q7_1 || "") === "a" ? 1.5 : 0, max: 1.5, explanation: "ฐานเสาค้ำยันต้องวางบนคานเหล็กรับกระจายน้ำหนัก ห้ามวางบนช่องเปิด", reference: "Scaffolding Safety Standard" };
+  },
+  q7_2: (ans) => {
+    return { pts: (ans.q7_2 || "") === "a" ? 1.5 : 0, max: 1.5, explanation: "Jack Base/U-Head ห้ามยืดเกลียวเกินระยะที่ระบบรับรอง", reference: "Scaffolding Safety Standard" };
+  },
+  q8_1: (ans) => {
+    return { pts: (ans.q8_1 || "") === "c" ? 1.5 : 0, max: 1.5, explanation: "ฐานรากสัมผัสดินต้องใช้ Cover 7.5 ซม.", reference: "มอก.  typeId" };
+  },
+  q8_2: (ans) => {
+    return { pts: (ans.q8_2 || "") === "b" ? 1.5 : 0, max: 1.5, explanation: "เสาภายในอาคาร Cover ขั้นต่ำ 4.0 ซม.", reference: "มอก." };
+  },
+  q9: (ans) => {
+    return { pts: (ans.q9 || "") === "c" ? 3 : 0, max: 3, explanation: "เสาหยุดไม่เกิน 75 มม. ใต้ท้องคาน; คาน/พื้นหยุด Middle Third; คานรองห่าง 2 เท่า", reference: "ACI 318 Construction Joints" };
+  },
+  q10: (ans) => {
+    return { pts: (ans.q10 || "") === "b" ? 3 : 0, max: 3, explanation: "สกัดผิวหยาบ กำจัดฝ้าน้ำปูน ล้างสะอาด พรมน้ำให้ชื้นก่อนเท", reference: "ACI 318 Construction Joint Preparation" };
+  },
 };
 
+// ===== UTILITY =====
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[char]));
 }
@@ -177,21 +213,20 @@ function formatDuration(totalSeconds = 0) {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const remaining = seconds % 60;
-  return hours ? `${hours}:${String(minutes).padStart(2,"0")}:${String(remaining).padStart(2,"0")}` : `${minutes}:${String(remaining).padStart(2,"0")}`;
+  return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remaining).padStart(2, "0")}` : `${minutes}:${String(remaining).padStart(2, "0")}`;
 }
 
-function userName() {
-  return state.session?.user?.user_metadata?.full_name || state.session?.user?.email || "ผู้เข้าสอบ";
+function getScores() {
+  return JSON.parse(localStorage.getItem(SCORES_KEY) || "[]");
 }
 
-function updateHeader() {
-  const signedIn = Boolean(state.session?.user);
-  userChip.classList.toggle("hidden", !signedIn);
-  userChip.textContent = signedIn ? userName() : "";
-  authButton.textContent = signedIn ? "ออกจากระบบ" : "ลงชื่อเข้าใช้";
-  document.querySelectorAll(".nav-link").forEach((button) => button.classList.toggle("active", button.dataset.route === state.route));
+function saveScore(entry) {
+  const scores = getScores();
+  scores.push(entry);
+  localStorage.setItem(SCORES_KEY, JSON.stringify(scores));
 }
 
+// ===== NAVIGATION =====
 function go(route) {
   if (state.timerHandle) window.clearInterval(state.timerHandle);
   state.timerHandle = null;
@@ -201,6 +236,14 @@ function go(route) {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
+function updateHeader() {
+  const userChip = document.querySelector("#user-chip");
+  userChip.classList.toggle("hidden", !state.name);
+  userChip.textContent = state.name ? `👤 ${state.name}` : "";
+  document.querySelectorAll(".nav-link").forEach((button) => button.classList.toggle("active", button.dataset.route === state.route));
+}
+
+// ===== HOME =====
 function renderHome() {
   const resume = state.attempt && !state.result;
   app.innerHTML = `
@@ -209,7 +252,17 @@ function renderHome() {
         <p class="eyebrow">ENGINEER / FOREMAN · 2026</p>
         <h1>แบบทดสอบ<br><span>RC DETAILING</span></h1>
         <p>ทดสอบการอ่านแบบ การควบคุมคอนกรีต เหล็กเสริม ฐานราก เสาเข็ม พื้นโพสต์เทนชั่น และความปลอดภัยงานค้ำยัน พร้อมเฉลยเชิงเหตุผลหลังส่งคำตอบ</p>
-        <div class="hero-actions">
+        
+        <div class="name-input-section" style="margin-top: 1.5rem;">
+          <label style="font-weight: 600; margin-bottom: 0.5rem; display: block;">กรอกชื่อของคุณเพื่อลง Score Board</label>
+          <div style="display: flex; gap: 0.5rem;">
+            <input type="text" id="name-input" placeholder="ชื่อ - นามสกุล" value="${escapeHtml(state.name)}" 
+              style="flex: 1; padding: 0.75rem 1rem; border: 2px solid #e2e8f0; border-radius: 0.75rem; font-size: 1rem; outline: none;"
+              onfocus="this.style.borderColor='#3b82f6'" onblur="this.style.borderColor='#e2e8f0'" />
+          </div>
+        </div>
+
+        <div class="hero-actions" style="margin-top: 1rem;">
           <button class="button button-primary" id="start-button">${resume ? "ทำข้อสอบต่อ" : "เริ่มทำข้อสอบ"}</button>
           <button class="button button-dark" data-go="leaderboard">ดู Score Board</button>
         </div>
@@ -227,19 +280,25 @@ function renderHome() {
     <section class="section"><div class="container">
       <div class="section-title"><h2>วิธีทำข้อสอบ</h2><p>คำตอบจะยังไม่ถูกตรวจระหว่างทำ ต้องตอบให้ครบและกดส่งครั้งเดียว จากนั้นระบบจึงแสดงคะแนนและเฉลยทั้งหมด</p></div>
       <div class="feature-grid">
-        <article class="feature-card"><span class="feature-index">01 / SIGN IN</span><h3>ยืนยันผู้เข้าสอบ</h3><p>ใช้ชื่อ รหัสพนักงาน ตำแหน่ง อีเมล และรหัสผ่านเพื่อแยกผลคะแนนแต่ละคน</p></article>
-        <article class="feature-card"><span class="feature-index">02 / COMPLETE</span><h3>ทำให้ครบก่อนส่ง</h3><p>มีทั้งช่องตัวเลข ข้อเขียน และตัวเลือก ระบบบันทึกเวลาเริ่มจากฝั่งเซิร์ฟเวอร์</p></article>
+        <article class="feature-card"><span class="feature-index">01 / NAME</span><h3>กรอกชื่อ</h3><p>กรอกชื่อของคุณเพื่อบันทึกผลลง Score Board ไม่ต้องลงทะเบียน</p></article>
+        <article class="feature-card"><span class="feature-index">02 / COMPLETE</span><h3>ทำให้ครบก่อนส่ง</h3><p>มีทั้งช่องตัวเลข ข้อเขียน และตัวเลือก ระบบบันทึกเวลาอัตโนมัติ</p></article>
         <article class="feature-card"><span class="feature-index">03 / REVIEW</span><h3>เฉลยพร้อมหลักฐาน</h3><p>ดูวิธีคิด หน้าเอกสารอ้างอิง และข้อกำหนดมาตรฐานหลังส่งคำตอบแล้วเท่านั้น</p></article>
       </div>
-      ${config.demoMode ? '<div class="notice"><strong>โหมดสาธิต:</strong> ระบบยังไม่เชื่อมฐานข้อมูล คะแนนและการลงชื่อในโหมดนี้ไม่ใช่ข้อมูลจริง โปรดตั้งค่า Supabase ก่อนใช้งานสอบจริง</div>' : ''}
     </div></section>`;
+
   document.querySelector("#start-button").addEventListener("click", startExam);
+  document.querySelector("#name-input").addEventListener("input", (e) => {
+    state.name = e.target.value.trim();
+    localStorage.setItem("rc-user-name", state.name);
+    updateHeader();
+  });
   document.querySelectorAll("[data-go]").forEach((button) => button.addEventListener("click", () => go(button.dataset.go)));
 }
 
+// ===== EXAM =====
 function fieldHtml(field) {
   if (field.type === "select") {
-    return `<label>${escapeHtml(field.label)}<select name="${field.name}" required><option value="">— เลือกคำตอบ —</option>${field.options.map(([v,l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join("")}</select></label>`;
+    return `<label>${escapeHtml(field.label)}<select name="${field.name}" required><option value="">— เลือกคำตอบ —</option>${field.options.map(([v, l]) => `<option value="${v}">${escapeHtml(l)}</option>`).join("")}</select></label>`;
   }
   if (field.type === "textarea") {
     return `<label style="grid-column:1/-1">${escapeHtml(field.label)}<textarea name="${field.name}" minlength="${field.minlength || 1}" required placeholder="อธิบายลำดับการทำงาน เหตุผล และผู้ที่ต้องประสานงาน"></textarea></label>`;
@@ -261,10 +320,10 @@ function questionHtml(question) {
 }
 
 function renderExam() {
-  if (!state.session?.user) return go("home");
+  if (!state.name) { showToast("กรุณากรอกชื่อก่อนทำข้อสอบ"); go("home"); return; }
   if (state.result) return go("results");
   app.innerHTML = `
-    <section class="page-head"><div class="container"><p class="eyebrow">TEST–01 / ${escapeHtml(config.examVersion)}</p><h1>แบบทดสอบความรู้หน้างาน</h1><p>ตอบทุกข้อให้ครบก่อนกดส่ง ระบบจะไม่แสดงว่าข้อใดถูกหรือผิดระหว่างทำ</p></div></section>
+    <section class="page-head"><div class="container"><p class="eyebrow">TEST–01 / FIELD KNOWLEDGE</p><h1>แบบทดสอบความรู้หน้างาน</h1><p>ตอบทุกข้อให้ครบก่อนกดส่ง ระบบจะไม่แสดงว่าข้อใดถูกหรือผิดระหว่างทำ</p></div></section>
     <div class="exam-toolbar"><div class="container"><div><span class="progress-text">เวลาที่ใช้</span><div class="timer" id="timer">0:00</div></div><div class="progress-text" id="progress">ตอบแล้ว 0 / ${questions.length} หัวข้อ</div></div></div>
     <form id="exam-form" class="container exam-layout">
       <section class="question-stack">${questions.map(questionHtml).join("")}</section>
@@ -297,11 +356,11 @@ function updateProgress(form) {
 
 function saveDraft(form) {
   const answers = Object.fromEntries(new FormData(form).entries());
-  sessionStorage.setItem("rc-draft", JSON.stringify(answers));
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify(answers));
 }
 
 function restoreDraft(form) {
-  const draft = JSON.parse(sessionStorage.getItem("rc-draft") || "null");
+  const draft = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || "null");
   if (!draft) return;
   Object.entries(draft).forEach(([name, value]) => {
     const elements = form.elements[name];
@@ -319,157 +378,171 @@ function updateTimer() {
   if (timer) timer.textContent = formatDuration(seconds);
 }
 
-async function startExam() {
-  if (!state.session?.user) { openAuth(); return; }
-  try {
-    if (!state.attempt) {
-      state.attempt = config.demoMode
-        ? { attempt_id: crypto.randomUUID(), started_at: new Date().toISOString() }
-        : await api.rpc("start_exam", { p_exam_version: config.examVersion });
-      if (Array.isArray(state.attempt)) state.attempt = state.attempt[0];
-      if (state.attempt?.status === "submitted" && state.attempt.result) {
-        state.result = state.attempt.result;
-        state.attempt = null;
-        sessionStorage.setItem("rc-result", JSON.stringify(state.result));
-        sessionStorage.removeItem("rc-attempt");
-        go("results");
-        return;
-      }
-      sessionStorage.setItem("rc-attempt", JSON.stringify(state.attempt));
-    }
-    go("exam");
-  } catch (error) { showToast(error.message); }
+function startExam() {
+  if (!state.name) { showToast("กรุณากรอกชื่อก่อนทำข้อสอบ"); return; }
+  if (!state.attempt) {
+    state.attempt = { attempt_id: crypto.randomUUID(), started_at: new Date().toISOString() };
+    sessionStorage.setItem(ATTEMPT_KEY, JSON.stringify(state.attempt));
+  }
+  go("exam");
 }
 
-async function submitExam(event) {
+function submitExam(event) {
   event.preventDefault();
   const form = event.currentTarget;
   if (!form.reportValidity()) return;
   if (!window.confirm("ส่งคำตอบตอนนี้? หลังส่งแล้วจะไม่สามารถแก้ไขหรือส่งซ้ำได้")) return;
+
   const submitButton = form.querySelector("[type=submit]");
   submitButton.disabled = true;
   submitButton.textContent = "กำลังตรวจคำตอบ…";
+
   const answers = Object.fromEntries(new FormData(form).entries());
-  try {
-    let result;
-    if (config.demoMode) {
-      const seconds = Math.floor((Date.now() - new Date(state.attempt.started_at).getTime()) / 1000);
-      result = { score: 0, max_score: 30, duration_seconds: seconds, submitted_at: new Date().toISOString(), demo: true, details: [] };
-    } else {
-      result = await api.rpc("submit_exam", { p_attempt_id: state.attempt.attempt_id, p_answers: answers });
-      if (Array.isArray(result)) result = result[0];
-    }
-    state.result = result;
-    sessionStorage.setItem("rc-result", JSON.stringify(result));
-    sessionStorage.removeItem("rc-draft");
-    go("results");
-  } catch (error) {
-    showToast(error.message);
-    submitButton.disabled = false;
-    submitButton.textContent = "ส่งคำตอบ";
+  const seconds = Math.floor((Date.now() - new Date(state.attempt.started_at).getTime()) / 1000);
+
+  // Grade locally
+  let totalScore = 0;
+  let totalMax = 0;
+  const details = [];
+
+  for (const q of questions) {
+    const handler = answerKey[q.id];
+    if (!handler) continue;
+    const result = handler(answers);
+    totalScore += result.pts;
+    totalMax += result.max;
+    details.push({
+      id: q.id,
+      label: `ข้อ ${q.number}. ${q.title}`,
+      user_answer: formatUserAnswer(q, answers),
+      explanation: result.explanation,
+      reference: result.reference,
+      awarded: result.pts,
+      points: result.max,
+    });
   }
+
+  const result = {
+    score: Math.round(totalScore * 10) / 10,
+    max_score: totalMax,
+    duration_seconds: seconds,
+    submitted_at: new Date().toISOString(),
+    details,
+  };
+
+  state.result = result;
+  sessionStorage.setItem(RESULT_KEY, JSON.stringify(result));
+  sessionStorage.removeItem(DRAFT_KEY);
+  sessionStorage.removeItem(ATTEMPT_KEY);
+
+  // Save to persistent scoreboard (cannot be edited)
+  saveScore({
+    name: state.name,
+    score: result.score,
+    max_score: result.max_score,
+    duration_seconds: result.duration_seconds,
+    submitted_at: result.submitted_at,
+  });
+
+  go("results");
+  showToast("ส่งคำตอบสำเร็จ!");
 }
 
+function formatUserAnswer(question, answers) {
+  if (question.fields) {
+    return question.fields.map((f) => {
+      const v = answers[f.name] || "—";
+      if (f.type === "select") {
+        const opt = (f.options || []).find(([val]) => val === v);
+        return opt ? opt[1] : v;
+      }
+      return `${f.label}: ${v}`;
+    }).join(", ");
+  }
+  const val = answers[question.id] || "";
+  const opt = (question.choices || []).find(([v]) => v === val);
+  return opt ? opt[1] : val || "—";
+}
+
+// ===== RESULTS =====
 function renderResults() {
   if (!state.result) return go("home");
   const result = state.result;
-  const postExamResources = (result.post_exam_resources || []).map((resource, index) => `
-    <a class="lecture-card" href="${escapeHtml(resource.url)}" target="_blank" rel="noopener noreferrer">
-      <span class="lecture-index">RESOURCE ${String(index + 1).padStart(2, "0")}</span>
-      <strong>${escapeHtml(resource.label)}</strong>
-      <span>เปิดดูหลังสอบ ↗</span>
-    </a>`).join("");
+  const pct = Math.round((result.score / result.max_score) * 100);
+  const passed = pct >= 80;
+
   const detailCards = (result.details || []).map((item) => `
-    <article class="result-card ${item.status || (item.awarded === item.points ? "correct" : "incorrect")}">
+    <article class="result-card ${item.awarded === item.points ? "correct" : "incorrect"}">
       <div class="result-meta"><h3>${escapeHtml(item.label)}</h3><strong>${item.awarded}/${item.points} คะแนน</strong></div>
       <p><strong>คำตอบของคุณ:</strong> ${escapeHtml(item.user_answer || "—")}</p>
       <div class="answer-box"><strong>คำตอบและเหตุผล</strong><p>${escapeHtml(item.explanation)}</p></div>
       <p class="reference"><strong>อ้างอิง:</strong> ${escapeHtml(item.reference)}</p>
     </article>`).join("");
+
   app.innerHTML = `
-    <section class="result-hero"><div class="container result-summary"><div><p class="eyebrow">SUBMITTED</p><h1>ส่งคำตอบเรียบร้อย</h1><p>ใช้เวลา ${formatDuration(result.duration_seconds)} · บันทึกผลแล้วและไม่สามารถแก้ไขคำตอบได้</p></div><div class="result-score">${result.score}<small> / ${result.max_score}</small></div></div></section>
+    <section class="result-hero"><div class="container result-summary">
+      <div>
+        <p class="eyebrow">${passed ? "PASSED" : "FAILED"}</p>
+        <h1>${passed ? "🎉 ยินดีด้วย! คุณผ่านเกณฑ์" : "📋 ไม่ผ่านเกณฑ์"}</h1>
+        <p>ผู้ทำแบบทดสอบ: <strong>${escapeHtml(state.name)}</strong> · ใช้เวลา ${formatDuration(result.duration_seconds)} · เกณฑ์ผ่าน 80%</p>
+      </div>
+      <div class="result-score" style="color: ${passed ? "#10b981" : "#ef4444"}">${result.score}<small> / ${result.max_score}</small></div>
+    </div></section>
     <section class="container">
-      ${result.demo ? '<div class="notice"><strong>โหมดสาธิต:</strong> ยังไม่ตรวจคะแนนจริง กรุณาติดตั้งฐานข้อมูลตาม README แล้วปิด demoMode</div>' : ''}
-      ${postExamResources ? `<section class="post-exam-resources"><p class="eyebrow">UNLOCKED AFTER SUBMISSION</p><div class="section-title"><h2>เอกสารและวิดีโอหลังสอบ</h2><p>ลิงก์ส่วนนี้ปลดล็อกหลังส่งคำตอบสำเร็จและไม่ถูกส่งมายัง browser ก่อนสอบเสร็จ</p></div><div class="lecture-grid">${postExamResources}</div></section>` : ''}
-      <div class="result-list">${detailCards || '<div class="empty-state">โหมดสาธิตไม่เปิดเผยเฉลยและไม่บันทึก Score Board</div>'}</div>
+      <div class="result-list">${detailCards}</div>
+      <div style="text-align: center; margin-top: 2rem;">
+        <button class="button button-primary" onclick="location.reload()">ทำแบบทดสอบใหม่</button>
+        <button class="button button-dark" onclick="location.hash='leaderboard'; location.reload();">ดู Score Board</button>
+      </div>
     </section>`;
 }
 
-async function renderLeaderboard() {
-  app.innerHTML = `<section class="page-head"><div class="container"><p class="eyebrow">RANKING / VERIFIED TIME</p><h1>Score Board</h1><p>เรียงคะแนนจากมากไปน้อย และใช้เวลาน้อยกว่าเป็นลำดับถัดไปเมื่อคะแนนเท่ากัน</p></div></section><section class="section"><div class="container" id="leaderboard-content"><div class="empty-state">กำลังโหลดผลคะแนน…</div></div></section>`;
+// ===== LEADERBOARD =====
+function renderLeaderboard() {
+  const scores = getScores();
+  app.innerHTML = `<section class="page-head"><div class="container"><p class="eyebrow">RANKING</p><h1>Score Board</h1><p>เรียงคะแนนจากมากไปน้อย เวลาเท่ากันใช้น้อยกว่าเป็นลำดับถัดไป</p></div></section><section class="section"><div class="container" id="leaderboard-content"></div></section>`;
+
   const target = document.querySelector("#leaderboard-content");
-  if (config.demoMode) { target.innerHTML = '<div class="empty-state"><h2>ยังไม่มีคะแนนจริง</h2><p>Score Board จะเริ่มทำงานเมื่อเชื่อม Supabase และปิดโหมดสาธิต</p></div>'; return; }
-  try {
-    const rows = await api.rpc("get_leaderboard", { p_exam_version: config.examVersion });
-    if (!rows?.length) { target.innerHTML = '<div class="empty-state">ยังไม่มีผู้ส่งคำตอบ</div>'; return; }
-    target.innerHTML = `<div class="table-wrap"><table><thead><tr><th>อันดับ</th><th>ชื่อ–นามสกุล</th><th>รหัสพนักงาน</th><th>ตำแหน่ง</th><th>คะแนน</th><th>เวลา</th><th>วันที่ส่ง</th></tr></thead><tbody>${rows.map((row, index) => `<tr><td class="rank">${index + 1}</td><td>${escapeHtml(row.full_name)}</td><td>${escapeHtml(row.employee_id)}</td><td>${escapeHtml(row.job_position)}</td><td><span class="score-pill">${row.score}/${row.max_score}</span></td><td>${formatDuration(row.duration_seconds)}</td><td>${new Date(row.submitted_at).toLocaleString("th-TH")}</td></tr>`).join("")}</tbody></table></div>`;
-  } catch (error) { target.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`; }
+  if (!scores.length) {
+    target.innerHTML = '<div class="empty-state"><h2>ยังไม่มีผู้ส่งคำตอบ</h2><p>เป็นคนแรกที่ทำแบบทดสอบ!</p></div>';
+    return;
+  }
+
+  // Sort: score desc, then duration asc
+  scores.sort((a, b) => b.score - a.score || a.duration_seconds - b.duration_seconds);
+
+  target.innerHTML = `
+    <div class="table-wrap"><table><thead><tr><th>อันดับ</th><th>ชื่อ</th><th>คะแนน</th><th>เปอร์เซ็นต์</th><th>เวลา</th><th>วันที่ส่ง</th></tr></thead><tbody>
+    ${scores.map((row, index) => {
+      const pct = Math.round((row.score / row.max_score) * 100);
+      const passed = pct >= 80;
+      return `<tr>
+        <td class="rank">${index + 1}</td>
+        <td><strong>${escapeHtml(row.name)}</strong></td>
+        <td><span class="score-pill">${row.score}/${row.max_score}</span></td>
+        <td><span style="color: ${passed ? "#10b981" : "#ef4444"}; font-weight: 700;">${pct}% ${passed ? "✓" : "✗"}</span></td>
+        <td>${formatDuration(row.duration_seconds)}</td>
+        <td>${new Date(row.submitted_at).toLocaleString("th-TH")}</td>
+      </tr>`;
+    }).join("")}
+    </tbody></table></div>
+    <div style="text-align: center; margin-top: 2rem;">
+      <button class="button button-primary" onclick="location.hash='home'; location.reload();">กลับหน้าแรก</button>
+    </div>`;
 }
 
-function renderResources() {
-  const resources = config.resources || [];
-  app.innerHTML = `<section class="page-head"><div class="container"><p class="eyebrow">LECTURE / REFERENCES</p><h1>เอกสารประกอบ</h1><p>ลิงก์สำหรับทบทวนก่อนเริ่มสอบ ผู้ดูแลกำหนดได้จากไฟล์ config.js</p></div></section><section class="section"><div class="container"><div class="resource-grid">${resources.map((resource) => `<article class="resource-card ${resource.url ? "" : "disabled"}"><h3>${escapeHtml(resource.label)}</h3><p>${escapeHtml(resource.note || "")}</p>${resource.url ? `<a class="button" href="${escapeHtml(resource.url)}" target="_blank" rel="noopener noreferrer">เปิดเอกสาร</a>` : '<button class="button" disabled>ยังไม่ได้ใส่ลิงก์</button>'}</article>`).join("")}</div><div class="notice"><strong>ข้อกำหนดการใช้งาน:</strong> ควรใส่เฉพาะลิงก์ที่ผู้จัดอบรมมีสิทธิ์เผยแพร่ และกำหนดให้เปิดก่อนเริ่มสอบหากต้องการใช้ข้อสอบแบบปิดเอกสาร</div></div></section>`;
-}
-
-function openAuth() { authDialog.showModal(); }
-
-function setAuthMode(mode) {
-  state.authMode = mode;
-  document.querySelector("#tab-login").classList.toggle("active", mode === "login");
-  document.querySelector("#tab-signup").classList.toggle("active", mode === "signup");
-  document.querySelector("#signup-fields").classList.toggle("hidden", mode !== "signup");
-  authForm.elements.full_name.required = mode === "signup";
-  authForm.elements.employee_id.required = mode === "signup";
-  authForm.elements.password.autocomplete = mode === "signup" ? "new-password" : "current-password";
-  document.querySelector("#auth-message").textContent = "";
-}
-
-async function handleAuth(event) {
-  event.preventDefault();
-  const data = Object.fromEntries(new FormData(authForm).entries());
-  const message = document.querySelector("#auth-message");
-  const button = authForm.querySelector("[type=submit]");
-  message.textContent = "";
-  button.disabled = true;
-  try {
-    if (config.demoMode) {
-      state.session = { access_token: "demo", user: { id: crypto.randomUUID(), email: data.email, user_metadata: { full_name: data.full_name || data.email, employee_id: data.employee_id || "DEMO", position: data.position || "Engineer" } } };
-    } else if (state.authMode === "signup") {
-      state.session = await api.signUp({ email: data.email, password: data.password, data: { full_name: data.full_name.trim(), employee_id: data.employee_id.trim(), position: data.position } });
-      if (!state.session.access_token) { message.textContent = "สร้างบัญชีแล้ว กรุณายืนยันอีเมลก่อนเข้าสู่ระบบ"; return; }
-    } else state.session = await api.signIn(data.email, data.password);
-    localStorage.setItem("rc-session", JSON.stringify(state.session));
-    authDialog.close(); authForm.reset(); updateHeader(); showToast("ลงชื่อเข้าใช้เรียบร้อย");
-  } catch (error) { message.textContent = error.message; }
-  finally { button.disabled = false; }
-}
-
-function logout() {
-  localStorage.removeItem("rc-session");
-  sessionStorage.removeItem("rc-attempt");
-  sessionStorage.removeItem("rc-draft");
-  sessionStorage.removeItem("rc-result");
-  state.session = state.attempt = state.result = null;
-  updateHeader(); go("home"); showToast("ออกจากระบบแล้ว");
-}
-
+// ===== RENDER =====
 function render() {
   updateHeader();
   if (state.route === "exam") renderExam();
   else if (state.route === "results") renderResults();
   else if (state.route === "leaderboard") renderLeaderboard();
-  else if (state.route === "resources") renderResources();
   else renderHome();
   app.focus({ preventScroll: true });
 }
 
-authButton.addEventListener("click", () => state.session?.user ? logout() : openAuth());
-document.querySelector("#tab-login").addEventListener("click", () => setAuthMode("login"));
-document.querySelector("#tab-signup").addEventListener("click", () => setAuthMode("signup"));
-authForm.addEventListener("submit", handleAuth);
 document.querySelectorAll("[data-route]").forEach((button) => button.addEventListener("click", () => go(button.dataset.route)));
 window.addEventListener("hashchange", () => { state.route = location.hash.slice(1) || "home"; render(); });
 
 state.route = location.hash.slice(1) || (state.result ? "results" : "home");
-setAuthMode("login");
 render();
